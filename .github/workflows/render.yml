@@ -2,11 +2,25 @@ name: Render Angers short (20-way parallel)
 
 on:
   workflow_dispatch:
+    inputs:
+      assemble_only:
+        description: Reuse artifacts from a previous run instead of re-rendering
+        type: boolean
+        default: false
+      source_run:
+        description: Run ID to reuse (only when assemble_only is true)
+        required: false
+        default: ''
   push:
     branches: [main]
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   audio:
+    if: ${{ !inputs.assemble_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -39,6 +53,7 @@ jobs:
           retention-days: 7
 
   chunks:
+    if: ${{ !inputs.assemble_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -79,24 +94,39 @@ jobs:
 
   assemble:
     needs: [audio, chunks]
+    if: ${{ always() && (needs.audio.result == 'success' || inputs.assemble_only) && (needs.chunks.result == 'success' || inputs.assemble_only) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - name: Install ffmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - uses: actions/download-artifact@v4
+      - name: Download current-run artifacts
+        if: ${{ !inputs.assemble_only }}
+        uses: actions/download-artifact@v4
         with:
           pattern: chunk-*
           path: parts
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - name: Download soundtrack from current run
+        if: ${{ !inputs.assemble_only }}
+        uses: actions/download-artifact@v4
         with:
           name: soundtrack
           path: soundtrack
+      - name: Download prior-run artifacts
+        if: ${{ inputs.assemble_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN=${{ inputs.source_run }}
+          for n in $(seq -w 1 20); do
+            gh run download "$RUN" -n "chunk-$n" -D parts
+          done
+          gh run download "$RUN" -n soundtrack -D soundtrack
       - name: Concatenate and mux
         run: |
           : > concat.txt
-          for n in $(seq -w 1 20); do echo "file 'parts/part-$n.mp4'" >> concat.txt; done
+          for n in $(seq -w 1 20); do echo "file 'parts/out/part-$n.mp4'" >> concat.txt; done
           ffmpeg -y -f concat -safe 0 -i concat.txt \
             -c:v libx264 -crf 16 -preset veryfast -pix_fmt yuv420p silent.mp4
           ffmpeg -y -i silent.mp4 -i soundtrack/mix.wav \
