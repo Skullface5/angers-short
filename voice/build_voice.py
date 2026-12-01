@@ -12,8 +12,8 @@ import wave
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VOICE = os.path.join(HERE, "voice")
-MODEL = os.environ.get("PIPER_MODEL", os.path.join(VOICE, "en_US-lessac-medium.onnx"))
+VOICE = HERE
+MODEL = os.environ.get("PIPER_MODEL", os.path.join(HERE, "en_US-lessac-medium.onnx"))
 PIPER = os.environ.get("PIPER_BIN", "piper")
 FPS, TOTAL = 30, 2025
 SR = 48000
@@ -74,7 +74,7 @@ def main():
         with open(text_file, "w", encoding="utf-8") as fh:
             fh.write(line)
         subprocess.run([PIPER, "-m", MODEL, "-i", text_file, "-f", raw_wav], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       stdout=subprocess.DEVNULL)
         x = read_mono(raw_wav)
         start = a / FPS + 0.06
         slot = (b - a) / FPS - 0.18
@@ -82,7 +82,7 @@ def main():
         length_scale = min(1.9, max(1.0, slot / raw))
         subprocess.run([PIPER, "-m", MODEL, "-i", text_file, "-f", raw_wav,
                         "--length-scale", f"{length_scale:.4f}"], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       stdout=subprocess.DEVNULL)
         x = read_mono(raw_wav)
         tempo = min(1.12, max(0.88, (len(x) / SR) / slot))
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", raw_wav,
