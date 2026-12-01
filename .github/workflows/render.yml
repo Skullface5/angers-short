@@ -1,0 +1,70 @@
+name: Render Angers short
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: python3 -m pip install --disable-pip-version-check piper-tts numpy scipy pillow
+
+      - name: Download narration voice model
+        run: |
+          curl -fL --retry 3 -o voice/en_US-lessac-medium.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx
+          curl -fL --retry 3 -o voice/en_US-lessac-medium.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json
+
+      - name: Synthesize narration
+        run: python3 voice/build_voice.py
+
+      - name: Build soundtrack
+        run: python3 mix.py
+        working-directory: audio
+
+      - name: Install Node dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Ensure Chrome
+        run: npx remotion browser ensure
+
+      - name: Render video
+        run: npx remotion render src/index.ts AngersShort out/video.mp4 --codec h264 --crf 16 --gl=angle --concurrency 2 --log=error
+
+      - name: Mux picture and soundtrack
+        run: |
+          ffmpeg -y -i out/video.mp4 -i audio/mix.wav \
+            -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -shortest \
+            -movflags +faststart out/final.mp4
+
+      - name: Upload video
+        uses: actions/upload-artifact@v4
+        with:
+          name: angers-short-video
+          path: out/final.mp4
+          retention-days: 30
+
+      - name: Upload audio
+        uses: actions/upload-artifact@v4
+        with:
+          name: angers-short-audio
+          path: |
+            audio/mix.wav
+            audio/cues.md
+            voice/voice.wav
+            voice/words.json
+          retention-days: 30
